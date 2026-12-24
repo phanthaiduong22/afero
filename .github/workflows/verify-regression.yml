@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/closed-directory]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 048f2fd9fbb3fe803d0819322a986142c43ae8dd
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "048f2fd9fbb3fe803d0819322a986142c43ae8dd"
+          test "$(git rev-parse HEAD^)" = "972f8898a92c34e9955b7eab2c5ac0c78cfc47cc"
+          test -z "$(gofmt -l mem/file.go mem/file_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- mem/file.go
+          if go test -count=1 -v -run '^TestClosedDirectoryReads$' ./mem > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestClosedDirectoryReads' "$RUNNER_TEMP/before.log"
+          git restore -- mem/file.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestClosedDirectoryReads$' ./mem
+          go vet ./mem
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
